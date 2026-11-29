@@ -1,5 +1,44 @@
 # Changelog
 
+## [Unreleased]
+
+  ### Change
+    Milky Way mosaic planner and combined programs page: pages of the app, the language in the link
+    Both were standalone HTML pages, two full copies each (_fr and _en), opened in a new tab. They are now pages of the app (/mosaic-planner and /program-schedule): the same
+    header with a Back button, the language menu, the light / dark mode, one HTML each with its texts in the locale files (a language added there is available in both pages).
+    A link can carry the language: /mosaic-planner?lang=fr, /program-schedule?lang=fr&dwarf_uid=... - shown in that language for this page only, the app's own language is left
+    as it is (an unknown or disabled language is ignored). The former /mosaic-planner-fr and /Program-fr/<dwarf_uid> links redirect there with their language, so plan_target.html,
+    Dwarfium Scope Archive and bookmarks keep working. The two buttons of the Programs page open them in the same tab, on the current Dwarf.
+    components/theme.py defines the colours these pages read (--astro-bg, --astro-panel, ...) for both modes.
+    milky_way_mosaic_planner_{fr,en}.html and program_{fr,en}.html are no longer used. Pages from the Dwarfium Lite fork by Silky-Thrower.
+
+## [3.2.8] - 2026-11-25
+
+  ### Add
+    Remove a Dwarf from the configuration
+    After swapping a Dwarf for another, the old one stayed on the dashboard with no way to remove it.
+    The Settings page of each Dwarf now ends with a "Remove this Dwarf" button, asked to confirm. It disconnects the Dwarf if needed, takes it out of the dashboard and of devices.json, and forgets what the app kept for it (hidden flag and position, pending schedule).
+    Its config files stay on the disk and nothing is changed on the Dwarf itself, so it can be paired again later.
+
+## [3.2.7] - 2026-11-07
+
+  ### Add
+    Sessions ended while the app was stopped are now verified more reliably. When the app was closed or the PC froze during a capture, a session that finished on the Dwarf could still be filed as failed if fewer images were taken than planned. The app now also checks that the Dwarf saved its final stacked file (a .fits for a single target, a .zip for a mosaic) and that it is complete. If it is, the session is filed as completed, with the actual count shown (for example “ended at 504/540”). If the file is missing or truncated, it is still filed as an error.
+
+  ### BugFix
+    Full-screen live view now works for mosaics
+    Previously, no image was shown during a mosaic capture. The view now looks up which panel is currently being shot and displays that panel's latest stacked image. It also refreshes only when a new image has actually been stacked, not on every photo taken, so you see the result of the stacking rather than a raw frame.
+
+    Total imaging time in the album is now accurate
+    The duration shown for a session was calculated from every frame taken, including those rejected during stacking. It now counts only the stacked frames, so it reflects the real integration time. For example, 130 stacked frames of 45 s now show 1 h 37 min instead of 2 h 16 min.
+
+    Completed mosaics are no longer filed as failed after a restart
+    When the app was restarted or disconnected during a mosaic and then resumed following the capture, the Dwarf finished all 220 images but the program was still moved to "Error". The app was comparing the target against the current panel's count instead of the mosaic's total. It now uses the total, so a finished mosaic correctly goes to "Done". The same fix applies when the app reconnects after a network drop.
+
+    Program files no longer show outdated mosaic and image-count info
+    Resumed or re-run programs could keep the "mosaic" flag and image count from an earlier run, which led to wrong details on the Results cards. These values are now cleared when a run starts and recalculated when a capture is resumed or finalized.
+
+
 ## [3.2.6] - 2026-10-17
   ### Add
     ### Eclipsing binaries: your own elements for a star
