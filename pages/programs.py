@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import uuid
 from datetime import datetime
+from urllib.parse import quote
 
 from nicegui import run, ui
 
@@ -112,7 +113,7 @@ def build_programs_page() -> None:
                 # here from the app's OWN current language setting.
                 ui.button(
                     icon="grid_view",
-                    on_click=lambda: ui.navigate.to(f"/mosaic-planner-{get_language()}", new_tab=True),
+                    on_click=lambda: ui.navigate.to("/mosaic-planner?dwarf_uid=" + quote(dwarf_uid, safe="")),
                 ).props("flat round").tooltip(t("mosaic_planner_link"))
                 # Combined "local programs + native on-device schedule"
                 # page (components/api_routes.py's /Program-{lang} route,
@@ -125,7 +126,7 @@ def build_programs_page() -> None:
                 # making the person pick it again on the new page.
                 ui.button(
                     icon="event_note",
-                    on_click=lambda: ui.navigate.to(f"/Program-{get_language()}/{dwarf_uid}", new_tab=True),
+                    on_click=lambda: ui.navigate.to("/program-schedule?dwarf_uid=" + quote(dwarf_uid, safe="")),
                 ).props("flat round").tooltip(t("program_page_link"))
                 # smartscopes hook: TonightPlan import (fork addition)
                 import smartscopes; smartscopes.dwarf_tonightplan_button(session, lambda: render_scripts())
@@ -491,11 +492,22 @@ def build_programs_page() -> None:
                                         ui.label(f"{t('prog_camera')}: {t('camera_wide')}").classes(
                                             "text-xs text-grey-6"
                                         )
-                                    if id_command.get("exposure_actual"):
-                                        detail = (
-                                            f"{t('prog_exposure')}: {id_command.get('exposure_actual')}"
-                                            f" \u00b7 {t('prog_gain')}: {id_command.get('gain_actual', '')}"
-                                        )
+                                    # A run resumed after a restart never read the
+                                    # camera settings: fall back on the programmed ones
+                                    _cam = program.get("setup_camera") or {}
+                                    _expo = id_command.get("exposure_actual") or (
+                                        _cam.get("exposure") if _cam.get("do_action") else None
+                                    )
+                                    if _expo or id_command.get("shots_taken"):
+                                        detail = ""
+                                        if _expo:
+                                            _gain = id_command.get("gain_actual")
+                                            if _gain in (None, "") and _cam.get("do_action"):
+                                                _gain = _cam.get("gain", "")
+                                            detail = (
+                                                f"{t('prog_exposure')}: {_expo}"
+                                                f" \u00b7 {t('prog_gain')}: {_gain if _gain is not None else ''}"
+                                            )
                                         if id_command.get("ir_actual"):
                                             detail += f" \u00b7 IR: {id_command['ir_actual']}"
                                         # user-requested Sep 2026: "nombre
@@ -514,7 +526,7 @@ def build_programs_page() -> None:
                                             detail += (
                                                 f" \u00b7 {t('prog_mosaic')}"
                                             )
-                                        ui.label(detail).classes("text-xs")
+                                        ui.label(detail.removeprefix(" \u00b7 ")).classes("text-xs")
                                     if id_command.get("total_exposure_s"):
                                         # A megastack: its total exposure, from
                                         # its FITS (components/megastack.py)
