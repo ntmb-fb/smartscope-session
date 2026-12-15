@@ -1,5 +1,75 @@
 # Changelog
 
+## [3.2.11] - 2026-12-14
+
+  ### Add
+    Spots and horizons: see from which place a target is visible the longest
+    On the Sites page, each site can now hold several spots (terrace, bottom of the garden...), each with its horizon imported from a .hrz file ("azimuth altitude" lines, as written by N.I.N.A.).
+    In the altitude planner (program editor and native schedule), a target then counts as visible only when it is above both the minimum altitude and the spot's horizon. The spots of the site are ranked by the longest continuous slot, the best one is selected by default, and the horizon under the target is drawn on the chart. "Use best slot" applies the slot of the selected spot.
+    The spots used are those of the sites within 2 km of the device's configured position. They are stored in spots.json, next to sites.json. Without spots nothing changes.
+
+    Spots: build the horizon from capture photos
+    A spot can also be created from the zip of a capture folder (wide-angle photos taken all round, plus capture.json): the app assembles the panorama, finds the top of the trees and roofs, shows it for checking with optional manual corrections, then saves the spot. Adds numpy and Pillow to the requirements. The photos are placed from the points they have in common (OpenCV, added to the requirements), not only from the motor angles: the Dwarf Mini turns for a duration and can be 25 degrees off. The first photo gives South, the pitch motor the vertical.
+
+    Spots: capture the horizon from the app
+    Sites page, "Capture the horizon with a Dwarf" (Dwarf 3 or Dwarf Mini, connected): the app levels the Dwarf, the user faces it South, then it takes 12 wide-angle photos per row all round, with progress and a stop button, and opens the check of the computed horizon. The capture is also saved in horizon_captures/, and a complete capture saves its spot by itself, even when nobody is watching (an existing spot of the same name is kept, the new one gets the date). Missing packages are reported before the capture starts, not after it.
+
+    Spots: export to Stellarium
+    Each spot can be downloaded as a Stellarium landscape (zip of a folder with landscape.ini and the .hrz horizon), with the site's location, to install from Stellarium's Landscape options. In the app's own window, a Save dialog asks where to write it.
+    The horizon computation and photo alignment are in dwarf_python_api (lib/horizon_builder.py, lib/horizon_align.py): update the library with requirements-local.txt.
+
+## [3.2.10] - 2026-12-09
+
+  ### Change
+    Native Schedule: the variable star button (minimum / maximum of an eclipsing binary), as in the program editor. It fills the target, sets the window around the minimum as start / end time and the photometry filter (VIS on the Dwarf 3, IR cut on the Dwarf 2). Shown when the feature is turned on from the Programs page.
+    Native Schedule: the "Keep in my objects" checkbox of the program editor. The target (Stellarium, variable star, recent or typed in) is kept in "Pick from catalog" - My objects when the task is added to the schedule; hidden for a catalog object.
+
+## [3.2.9] - 2026-12-08
+
+  ### BugFix
+    Watch page: with no capture running it shows the live view (it showed "No stacked image yet" outside a session); the stacked image is shown while a capture or a program runs, and the page switches by itself when it starts or ends.
+
+  ### Change
+    Add a control-app page that displays thumbnails from the running capture, with periodic refresh and a full-size image viewer.
+    The header button only appears from the first stacked image of the capture and disappears when it ends. Cache images and listings, register the API routes, and add English and French labels.
+    Derive the default image count from the end-time window until the user edits it.
+    Capture camera settings for resumed runs, and display programmed exposure and gain when actual values are unavailable.
+    Milky Way mosaic planner and combined programs page: pages of the app, the language in the link
+    Both were standalone HTML pages, two full copies each (_fr and _en), opened in a new tab. They are now pages of the app (/mosaic-planner and /program-schedule): the same
+    header with a Back button, the language menu, the light / dark mode, one HTML each with its texts in the locale files (a language added there is available in both pages).
+    A link can carry the language: /mosaic-planner?lang=fr, /program-schedule?lang=fr&dwarf_uid=... - shown in that language for this page only, the app's own language is left
+    as it is (an unknown or disabled language is ignored). The former /mosaic-planner-fr and /Program-fr/<dwarf_uid> links redirect there with their language, so plan_target.html,
+    Dwarfium Scope Archive and bookmarks keep working. The two buttons of the Programs page open them in the same tab, on the current Dwarf.
+    components/theme.py defines the colours these pages read (--astro-bg, --astro-panel, ...) for both modes.
+    milky_way_mosaic_planner_{fr,en}.html and program_{fr,en}.html are no longer used. Pages from the Dwarfium Lite fork by Silky-Thrower.
+
+## [3.2.8] - 2026-11-25
+
+  ### Add
+    Remove a Dwarf from the configuration
+    After swapping a Dwarf for another, the old one stayed on the dashboard with no way to remove it.
+    The Settings page of each Dwarf now ends with a "Remove this Dwarf" button, asked to confirm. It disconnects the Dwarf if needed, takes it out of the dashboard and of devices.json, and forgets what the app kept for it (hidden flag and position, pending schedule).
+    Its config files stay on the disk and nothing is changed on the Dwarf itself, so it can be paired again later.
+
+## [3.2.7] - 2026-11-07
+
+  ### Add
+    Sessions ended while the app was stopped are now verified more reliably. When the app was closed or the PC froze during a capture, a session that finished on the Dwarf could still be filed as failed if fewer images were taken than planned. The app now also checks that the Dwarf saved its final stacked file (a .fits for a single target, a .zip for a mosaic) and that it is complete. If it is, the session is filed as completed, with the actual count shown (for example “ended at 504/540”). If the file is missing or truncated, it is still filed as an error.
+
+  ### BugFix
+    Full-screen live view now works for mosaics
+    Previously, no image was shown during a mosaic capture. The view now looks up which panel is currently being shot and displays that panel's latest stacked image. It also refreshes only when a new image has actually been stacked, not on every photo taken, so you see the result of the stacking rather than a raw frame.
+
+    Total imaging time in the album is now accurate
+    The duration shown for a session was calculated from every frame taken, including those rejected during stacking. It now counts only the stacked frames, so it reflects the real integration time. For example, 130 stacked frames of 45 s now show 1 h 37 min instead of 2 h 16 min.
+
+    Completed mosaics are no longer filed as failed after a restart
+    When the app was restarted or disconnected during a mosaic and then resumed following the capture, the Dwarf finished all 220 images but the program was still moved to "Error". The app was comparing the target against the current panel's count instead of the mosaic's total. It now uses the total, so a finished mosaic correctly goes to "Done". The same fix applies when the app reconnects after a network drop.
+
+    Program files no longer show outdated mosaic and image-count info
+    Resumed or re-run programs could keep the "mosaic" flag and image count from an earlier run, which led to wrong details on the Results cards. These values are now cleared when a run starts and recalculated when a capture is resumed or finalized.
+
+
 ## [3.2.6] - 2026-10-17
   ### Add
     ### Eclipsing binaries: your own elements for a star
