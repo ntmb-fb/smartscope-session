@@ -77,6 +77,16 @@ for _html in _project_htmls:
     else:
         print(f"Warning: {_html} not found - its page will be unavailable in the built exe.")
 
+# The Milky Way mosaic planner and the combined programs page are pages of the
+# app (components/mosaic_planner.py, components/program_schedule.py): their one
+# HTML each, texts through the locale files, read from assets/ of the bundle.
+for _page in ("mosaic_planner", "program_schedule"):
+    _asset = Path("assets") / f"{_page}.html"
+    if _asset.exists():
+        extra_data.append(f"{_asset}{sep}assets")
+    else:
+        print(f"Warning: {_asset} not found - its page will be unavailable in the built exe.")
+
 # js/ is mounted by app.mount("/js") from _bundled_path("") / "js"
 # (app.js, dwarf-scheduler.js, renderMosaic_dwarf.js, ...)
 if Path("js").is_dir():
@@ -120,7 +130,8 @@ if not Path(ICON_NAME).exists():
 # below (user-reported Oct 2026: the rebuilt exe failed with "No module
 # named 'qrcode'" while the app ran fine from Python - PyInstaller leaves
 # out, silently, a module its own interpreter can't find).
-_IMPORT_NAMES = {"protobuf": "google.protobuf", "filelock": "filelock", "pywebview": "webview"}
+_IMPORT_NAMES = {"protobuf": "google.protobuf", "filelock": "filelock", "pywebview": "webview",
+                 "pillow": "PIL", "opencv-python-headless": "cv2"}
 missing = []
 for line in Path("requirements.txt").read_text(encoding="utf-8").splitlines():
     name = re.split(r"[<>=~!\[; ]", line.strip(), maxsplit=1)[0]

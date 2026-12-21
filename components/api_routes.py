@@ -11,7 +11,9 @@ that the UI itself displays.
 
 ```
 GET  /api/dwarfs
-    -> {"devices": [{"name", "dwarfUid", "model", "ip", "connected", "busy", "hasPending"}, ...]}
+    -> {"devices": [{"name", "dwarfUid", "model", "ip", "connected", "busy", "hasPending",
+        "exposures"}, ...]}
+    "exposures": the tele exposures that model accepts, by name.
     Name comes from `device_registry` (`devices.json`), while "ip" comes
     from that device's own config.ini (dwarf_ip) and "connected" from
     the actual DwarfSession in memory. Also includes a synthetic
@@ -19,8 +21,23 @@ GET  /api/dwarfs
     _devices_snapshot()'s own docstring) - these have no single "ip",
     since they don't resolve to one real device until send time.
 
+GET  /api/spots?dwarfUid=...
+    -> {"latitude", "longitude", "site", "spots": [{"site", "name",
+        "horizon": [360 altitudes]}]} - where that Dwarf is set up (its
+    settings, or another Dwarf's like target_planner.site_location())
+    and the spots of the Sites around it (spot_registry.spots_near).
+
+GET  /api/assigned
+    -> {"devices": [{"dwarfUid", "name", "tasks": [{"name", "ra", "dec",
+        "start", "end" (epoch ms), "source": "device"|"pending"}]}]}
+    What each Dwarf already has to do (components/schedule_slots.py):
+    its native schedule (read live when connected and idle, else the
+    last read) and the schedule waiting to be synced.
+
 POST /api/schedule
     body: {"dwarfUid": "...", "schedule": {...}}
+    - Refused (409, "overlap") when a task overlaps a task already on
+      the device.
     - If the device is connected: send it immediately via
       `perform_sync_shooting_schedule()` (run on a separate thread; see
       `components/connection_health.py::connect_and_enter_astro_mode`
@@ -32,6 +49,9 @@ POST /api/schedule
       commonName, messier - see js/dwarf-scheduler.js): the object is
       added to catalog_add_on.json (components/catalog_add_on.py) if
       not already known, and the block is removed before storing/sending.
+
+    - A schedule queued while another one waits is added to it when
+      their tasks do not overlap ("merged": true), else replaces it.
 
     -> {"ok": true, "mode": "sent"|"pending", ...}
 
@@ -100,8 +120,9 @@ from dwarf_python_api.get_config_data import config_to_dwarf_id_str
 
 from device_registry import list_device_entries
 from site_registry import list_site_entries
+from spot_registry import list_spot_entries, spots_near
 from components import connection_health, scheduler_runner, scheduler_loop, native_schedule, catalog_add_on
-from components import scope_archive, task_check, task_check_cache
+from components import scope_archive, task_check, task_check_cache, schedule_slots
 from components.i18n import get_language
 from components.json_files import write_json_atomic
 from components.device_card import _DEVICE_TYPE_ICONS
@@ -161,6 +182,19 @@ def _model_display_name(cfg: DwarfConfig) -> str:
     return _DEVICE_TYPE_ICONS.get(dwarf_type, _DEVICE_TYPE_ICONS["2"])[1]
 
 
+def _exposure_names(cfg: DwarfConfig) -> list[str]:
+    """Tele exposures this model accepts, by name ("60", "1/30"...) - the
+    same tables perform_sync_shooting_schedule resolves a task's
+    shutterName in, strictly (an unknown one fails the whole sync). The
+    catalog page gives a Dwarf no target it could not shoot."""
+    from dwarf_python_api.lib import data_utils
+
+    dwarf_type = config_to_dwarf_id_str(cfg.dwarf_model_id) or "2"
+    table = {"3": data_utils.allowed_exposuresD3, "5": data_utils.allowed_exposuresMini}.get(
+        dwarf_type, data_utils.allowed_exposures)
+    return [str(option["name"]) for option in table.values]
+
+
 def _devices_snapshot() -> list[dict]:
     """Real devices (from devices.json), each tagged with its `model` -
     plus one SYNTHETIC \"auto:<model>\" entry per model that has 2+ real
@@ -194,6 +228,7 @@ def _devices_snapshot() -> list[dict]:
             "connected": bool(session and session.is_connected),
             "busy": bool(session and connection_health.is_busy(cfg.dwarf_uid)),
             "hasPending": pending_schedules.get_pending(cfg.dwarf_uid) is not None,
+            "exposures": _exposure_names(cfg),
         })
 
     models_count: dict[str, int] = {}
@@ -283,29 +318,22 @@ def register_api_routes() -> None:
             )
         return FileResponse(catalog_path, media_type="text/html")
 
-    @app.get("/mosaic-planner-{lang}")
-    def mosaic_planner_page(lang: str):
-        """Serves the Milky Way mosaic planner the same way /catalog
-        serves catalog.html above - same-origin with /api/*, secure-
-        context geolocation on mobile, etc. Uses _bundled_path().
+    # The Milky Way mosaic planner and the combined programs page are pages of
+    # the app itself (shell, i18n through t(), the language of a link in
+    # ?lang=), not two standalone HTML copies per language any more.
+    from components.mosaic_planner import register_mosaic_planner
+    from components.program_schedule import register_program_schedule
 
-        {lang} is "fr" or "en" (user-requested Sep 2026: no real i18n
-        system in this standalone file yet - just two full copies, one
-        per language, picked by whichever link the caller used - see
-        pages/programs.py's own link, which picks the URL from
-        components.i18n.get_language()). Any other value falls back to
-        "fr" rather than 404ing, so a stray/old link still resolves to
-        SOMETHING rather than a dead page.
-        """
-        if lang not in ("fr", "en"):
-            lang = "en"  # other languages: the English page
-        planner_path = _bundled_path(f"milky_way_mosaic_planner_{lang}.html")
-        if not planner_path.exists():
-            return JSONResponse(
-                {"error": f"milky_way_mosaic_planner_{lang}.html not found at {planner_path} - place the mosaic planner HTML file there."},
-                status_code=404,
-            )
-        return FileResponse(planner_path, media_type="text/html")
+    register_mosaic_planner()
+    register_program_schedule()
+
+    @app.get("/mosaic-planner-{lang}", include_in_schema=False)
+    def mosaic_planner_legacy(lang: str):
+        """The former /mosaic-planner-fr and -en links keep working (README,
+        bookmarks): redirected to the page, in the language of the link."""
+        from urllib.parse import urlencode
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/mosaic-planner?" + urlencode({"lang": lang}), status_code=302)
 
     @app.get("/api/dwarfs")
     def api_dwarfs():
@@ -367,31 +395,18 @@ def register_api_routes() -> None:
                 print(f"[open-page] front: {e}")
         return {"shown": shown}
 
-    @app.get("/Program-{lang}")
-    @app.get("/Program-{lang}/{dwarf_uid}")
-    def program_page(lang: str, dwarf_uid: str | None = None):
-        """Serves the combined "local programs + native on-device
-        schedule" page (program_fr.html / program_en.html) the same way
-        /mosaic-planner-{lang} serves its own two language copies -
-        user-requested Sep 2026: one page, per device, showing
-        everything scheduled for it regardless of whether it was
-        created by astro_dwarf_session itself or by the official Dwarf
-        app; {lang} picks the language ("fr"/"en", falling back to
-        "fr" for anything else - same reasoning as mosaic_planner_page()
-        above: no real i18n system in these standalone files yet, just
-        two full copies). {dwarf_uid} is only used client-side (each
-        page parses window.location.pathname to preselect the device in
-        its combo) - this route itself always serves the same static
-        file for a given {lang}."""
-        if lang not in ("fr", "en"):
-            lang = "en"  # other languages: the English page
-        program_path = _bundled_path(f"program_{lang}.html")
-        if not program_path.exists():
-            return JSONResponse(
-                {"error": f"program_{lang}.html not found at {program_path} - place it there."},
-                status_code=404,
-            )
-        return FileResponse(program_path, media_type="text/html")
+    @app.get("/Program-{lang}", include_in_schema=False)
+    @app.get("/Program-{lang}/{dwarf_uid}", include_in_schema=False)
+    def program_page_legacy(lang: str, dwarf_uid: str | None = None):
+        """The former /Program-fr/<dwarf_uid> links (plan_target.html, Dwarfium
+        Scope Archive, bookmarks) keep working: redirected to the page, with
+        the language and the Dwarf of the link."""
+        from urllib.parse import urlencode
+        from fastapi.responses import RedirectResponse
+        query = {"lang": lang}
+        if dwarf_uid:
+            query["dwarf_uid"] = dwarf_uid
+        return RedirectResponse("/program-schedule?" + urlencode(query), status_code=302)
 
     @app.get("/plan-target")
     def plan_target_page():
@@ -588,11 +603,74 @@ def register_api_routes() -> None:
                 "latitude": s.latitude,
                 "longitude": s.longitude,
                 "timezone": s.timezone,
+                # the site's spots and their horizon (0 = N, 90 = E), for the
+                # mosaic planner's sky limit
+                "spots": [{"name": e.name, "horizon": e.horizon}
+                          for e in list_spot_entries(s.name)],
             }
             for s in list_site_entries()
             if s.latitude is not None and s.longitude is not None
         ]
         return JSONResponse({"sites": sites})
+
+    @app.get("/api/spots")
+    def api_spots(dwarfUid: str = ""):
+        """Where this Dwarf is set up and the spots around it, for the
+        catalog page's spot choice (one spot per Dwarf)."""
+        from components.target_planner import site_location
+        from spot_registry import SITE_RADIUS_KM
+        import math
+
+        try:
+            session = get_manager().get(dwarfUid)
+        except KeyError:
+            return JSONResponse({"error": f"unknown dwarfUid {dwarfUid!r}"}, status_code=404)
+        location = site_location(session)
+        if location is None:
+            return JSONResponse({"latitude": None, "longitude": None, "site": None, "spots": []})
+        lat, lon = location
+        site_name, best = None, SITE_RADIUS_KM
+        for site in list_site_entries():
+            if site.latitude is None or site.longitude is None:
+                continue
+            km = math.hypot((site.latitude - lat) * 111.2,
+                            (site.longitude - lon) * 111.2 * math.cos(math.radians(lat)))
+            if km <= best:
+                site_name, best = site.name, km
+        spots = [{"site": e.site, "name": e.name, "horizon": e.horizon} for e in spots_near(lat, lon)]
+        return JSONResponse({"latitude": lat, "longitude": lon, "site": site_name, "spots": spots})
+
+    async def _refresh_native(dwarf_uid: str, session) -> None:
+        """Reads the device's native schedule into the cache when it is
+        connected and free; leaves the last read alone otherwise."""
+        if not (session and session.is_connected) or connection_health.is_busy(dwarf_uid):
+            return
+        if not connection_health.try_acquire_command_slot(dwarf_uid, caller="api_routes.assigned"):
+            return
+        try:
+            info = await run.io_bound(perform_get_all_shooting_schedule_full, session=session)
+        except Exception as e:
+            log.error(f"[{dwarf_uid}] Reading the native schedule failed: {e}")
+            info = None
+        finally:
+            connection_health.release_command_slot(dwarf_uid)
+        if info is not None:
+            native_schedule.set_cached(dwarf_uid, parse_native_schedule_info(info))
+
+    @app.get("/api/assigned")
+    async def api_assigned():
+        """Tasks still to come on each Dwarf (components/schedule_slots.py)."""
+        sessions_by_uid = {s.dwarf_uid: s for s in get_manager().all()}
+        out = []
+        for entry in list_device_entries():
+            try:
+                cfg = DwarfConfig.from_files(entry.config_py, entry.config_ini)
+            except FileNotFoundError:
+                continue
+            await _refresh_native(cfg.dwarf_uid, sessions_by_uid.get(cfg.dwarf_uid))
+            out.append({"dwarfUid": cfg.dwarf_uid, "name": entry.name,
+                        "tasks": schedule_slots.taken(cfg.dwarf_uid)})
+        return JSONResponse({"devices": out})
 
     @app.post("/api/schedule")
     async def api_schedule(request: Request):
@@ -619,6 +697,18 @@ def register_api_routes() -> None:
         except KeyError:
             return JSONResponse({"error": f"unknown dwarfUid {dwarf_uid!r}"}, status_code=404)
 
+        # No task may overlap one already on the device (user-asked Dec
+        # 2026: the targets are shared between several Dwarfs and sent in
+        # batches; the catalog page places its slots around these).
+        clashes = schedule_slots.overlaps(schedule_slots.schedule_tasks(schedule),
+                                          schedule_slots.device_tasks(dwarf_uid))
+        if clashes:
+            names = sorted({f"{a['name']} / {b['name']}" for a, b in clashes})
+            log.info(f"[{dwarf_uid}] Schedule refused, overlaps the device's own tasks: {', '.join(names)}")
+            return JSONResponse({"ok": False, "error": "overlap", "dwarfUid": dwarf_uid,
+                                 "reason": "overlaps a task already on the Dwarf: " + ", ".join(names)},
+                                status_code=409)
+
         # The /catalog page's targets go into catalog_add_on.json
         # (components/catalog_add_on.py) when the user ticked
         # "saveToCatalog" - their "catalogMeta" is stripped either way
@@ -641,10 +731,12 @@ def register_api_routes() -> None:
         # and let scheduler_loop.check_pending_schedules() send it in time.
         if pending_schedules.is_too_early(schedule):
             schedule["autoSync"] = True
-            pending_schedules.set_pending(dwarf_uid, schedule)
-            sync_at = pending_schedules.sync_opens_at(schedule)
-            log.info(f"[{dwarf_uid}] Schedule starts in more than 12 h — deferred, auto-sync from {sync_at}.")
-            return JSONResponse({"ok": True, "mode": "deferred", "syncAt": sync_at * 1000, "catalogAdded": added})
+            merged = schedule_slots.queue(dwarf_uid, schedule)
+            sync_at = pending_schedules.sync_opens_at(pending_schedules.get_pending(dwarf_uid) or schedule)
+            log.info(f"[{dwarf_uid}] Schedule starts in more than 12 h — deferred, auto-sync from {sync_at}"
+                     + (" (added to the waiting one)." if merged else "."))
+            return JSONResponse({"ok": True, "dwarfUid": dwarf_uid, "mode": "deferred", "syncAt": sync_at * 1000, "merged": merged,
+                                 "catalogAdded": added})
 
         if session.is_connected:
             # CONCURRENCY: don't fire CMD_SYNC_SHOOTING_SCHEDULE while
@@ -658,8 +750,8 @@ def register_api_routes() -> None:
             # connection_health.py's CONCURRENCY NOTE warns about.
             if not connection_health.try_acquire_command_slot(dwarf_uid, caller="api_routes.sync"):
                 log.info(f"[{dwarf_uid}] Busy (manual session or other command in flight) — queuing as pending instead of racing it.")
-                pending_schedules.set_pending(dwarf_uid, schedule)
-                return JSONResponse({"ok": True, "mode": "busy_pending", "catalogAdded": added})
+                merged = schedule_slots.queue(dwarf_uid, schedule)
+                return JSONResponse({"ok": True, "dwarfUid": dwarf_uid, "mode": "busy_pending", "merged": merged, "catalogAdded": added})
 
             log.info(f"[{dwarf_uid}] Sending shooting schedule now (device connected).")
             try:
@@ -667,8 +759,14 @@ def register_api_routes() -> None:
             finally:
                 connection_health.release_command_slot(dwarf_uid)
             if ok:
-                pending_schedules.clear_pending(dwarf_uid)  # un envoi réussi rend l'attente obsolète
-                return JSONResponse({"ok": True, "mode": "sent", "catalogAdded": added})
+                # The waiting schedule is obsolete when this one covers the
+                # same time (the same plan re-sent); a waiting schedule of
+                # other times (an earlier batch) still has to be synced.
+                if schedule_slots.overlaps(schedule_slots.schedule_tasks(schedule),
+                                           schedule_slots.pending_tasks(dwarf_uid)) \
+                        or not schedule_slots.pending_tasks(dwarf_uid):
+                    pending_schedules.clear_pending(dwarf_uid)
+                return JSONResponse({"ok": True, "dwarfUid": dwarf_uid, "mode": "sent", "catalogAdded": added})
             # User-requested (Sep 2026): "ce message m'intéresse plus
             # que... check the log" - the real DwarfErrorCode name
             # (e.g. "CODE_SHOOTING_SCHEDULE_TIME_CONFLICT") is now
@@ -683,8 +781,8 @@ def register_api_routes() -> None:
             )
 
         log.info(f"[{dwarf_uid}] Device offline — storing schedule as pending.")
-        pending_schedules.set_pending(dwarf_uid, schedule)
-        return JSONResponse({"ok": True, "mode": "pending", "catalogAdded": added})
+        merged = schedule_slots.queue(dwarf_uid, schedule)
+        return JSONResponse({"ok": True, "dwarfUid": dwarf_uid, "mode": "pending", "merged": merged, "catalogAdded": added})
 
     def _native_mosaic_fields(body: dict):
         """Parse the native-mosaic request fields.
