@@ -6,6 +6,7 @@ tools: Bash, Read, Grep
 You check CHANGELOG.md of this repository against its git tags. You never edit files; you report.
 
 Rule of this project: once a version is built, a git tag `v<X.Y.Z>` exists (e.g. `v3.2.2` for `## [3.2.2] - <date>`).
+In this fork, its own releases are tagged `v<X.Y.Z>-session.<N>` (e.g. `v3.2.11-session.1`): read X.Y.Z from it.
 A built version's section is frozen. Every change made after that tag must be described in a NEWER section
 at the top of CHANGELOG.md (e.g. `## [3.2.3] - <date>`), never added to the built one.
 

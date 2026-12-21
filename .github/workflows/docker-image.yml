@@ -2,12 +2,20 @@
 # to Docker Hub as <DOCKERHUB_USERNAME>/smartscope-session.
 # Needs two repository secrets: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN
 # (a Docker Hub personal access token with Read & Write permission).
+#
+# Releases: tag the smartscope branch vX.Y.Z-session.N (X.Y.Z = the top
+# CHANGELOG version, N = 1, 2... for each fork release of it), e.g.
+#   git tag -a v3.2.11-session.1 origin/smartscope -m v3.2.11-session.1
+#   git push origin v3.2.11-session.1
+# The suffix keeps fork tags apart from upstream's plain vX.Y.Z tags, which
+# therefore never build an image here. Push the tag on its own: GitHub
+# starts no workflow for a push of more than 3 tags at once.
 name: Docker image
 
 on:
   push:
     branches: [smartscope]
-    tags: ["v*"]
+    tags: ["v*-session.*"]
   workflow_dispatch:
 
 permissions:
@@ -67,6 +75,8 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            # the git tag as is, e.g. v3.2.11-session.1 (no semver rule:
+            # it would read the suffix as a pre-release)
             type=ref,event=tag
             type=sha,format=short
           labels: |
