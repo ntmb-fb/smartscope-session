@@ -14,7 +14,7 @@ name: Purge green run logs
 
 on:
   workflow_run:
-    workflows: ["Build Astro Dwarf UI", "Docker image", "Sync upstream", "Delete merged branches"]
+    workflows: ["Build Astro Dwarf UI", "Docker image", "Sync upstream", "Delete merged branches", "Clean up Actions storage"]
     types: [completed]
   workflow_dispatch:
 
