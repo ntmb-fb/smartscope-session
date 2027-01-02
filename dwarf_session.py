@@ -2,6 +2,7 @@ import json
 import time
 from datetime import datetime, timedelta
 
+from components import auto_params
 from components.site_time import session_now
 
 from dwarf_python_api.lib.dwarf_utils import perform_GoLive
@@ -720,6 +721,8 @@ def start_dwarf_session(program, stop_event=None, session=None, progress_callbac
         # Astro Photo
         if take_photo:
             log.notice(f"Processing Astro Photo Session : {count_val} images")
+            if exp_val or gain_val:
+                auto_params.turn_off_for_program(session, "tele")
             if exp_val:
                 continue_action = _set_checked(
                     "exposure", exp_val,
@@ -906,14 +909,22 @@ def start_dwarf_session(program, stop_event=None, session=None, progress_callbac
                 verify_action(continue_action, "step_1e", progress_callback=progress_callback)
 
             log.notice(f"Processing Astro Wide Photo Session : {wide_count_val} images")
+            if wide_exp_val or wide_gain_val:
+                auto_params.turn_off_for_program(session, "wide")
             if wide_exp_val:
-                continue_action = perform_set_astro_exposure_by_name_v3(wide_exp_val, dwarf_id=str(config_to_dwarf_id_str(dwarf_id)), camera="wide", session=session)
+                continue_action = _set_checked(
+                    "exposure", wide_exp_val,
+                    lambda: perform_set_astro_exposure_by_name_v3(wide_exp_val, dwarf_id=str(config_to_dwarf_id_str(dwarf_id)), camera="wide", session=session),
+                    dwarf_id, session, camera="wide")
                 if interrupted(): return
                 verify_action(continue_action, "step_13", progress_callback=progress_callback)
                 if progress_callback:
                     progress_callback(f"Exposure: {wide_exp_val}", "success")
             if wide_gain_val:
-                continue_action = perform_set_astro_gain_v3(int(wide_gain_val), camera="wide", session=session)
+                continue_action = _set_checked(
+                    "gain", wide_gain_val,
+                    lambda: perform_set_astro_gain_v3(int(wide_gain_val), camera="wide", session=session),
+                    dwarf_id, session, camera="wide")
                 if interrupted(): return
                 verify_action(continue_action, "step_13", progress_callback=progress_callback)
                 if progress_callback:
@@ -1017,11 +1028,11 @@ def verify_action(result, action_step, progress_callback=None):
             progress_callback(action_step, "failed")
         raise RuntimeError(f"Action failed at step: {STEP_DESCRIPTIONS.get(action_step, action_step)}")
 
-def _camera_value(kind, dwarf_id, session):
-    """The Tele's current exposure name / gain value read from the Dwarf
+def _camera_value(kind, dwarf_id, session, camera="tele"):
+    """The camera's current exposure name / gain value read from the Dwarf
     (HTTP API, as print_camera_data()), None when not read."""
     params = perform_read_camera_params_http_v3(mode_id=2, session=session)
-    cam = params.get("cameras", {}).get(0) if isinstance(params, dict) else None
+    cam = params.get("cameras", {}).get(1 if camera == "wide" else 0) if isinstance(params, dict) else None
     info = (cam or {}).get(kind) or {}
     if kind == "exposure":
         # In Auto the stored manual value is read back but not used (user-
@@ -1030,7 +1041,11 @@ def _camera_value(kind, dwarf_id, session):
         if info and not info.get("mode"):
             return "Auto"
         name = info.get("name")
-        if name is None and info.get("value") is not None:
+        if camera == "wide" and info.get("value") is not None:
+            # as the program names it: by our table, when the index is in it
+            ours = get_wide_exposure_name_by_index(info.get("value"), str(config_to_dwarf_id_str(dwarf_id)))
+            name = ours if ours != "Auto" else name
+        elif name is None and info.get("value") is not None:
             name = get_exposure_name_by_index(info.get("value"), str(config_to_dwarf_id_str(dwarf_id)))
         return None if name is None else str(name)
     return None if info.get("value") is None else str(info.get("value"))
@@ -1047,7 +1062,7 @@ def _same_value(kind, read, wanted) -> bool:
         return False
 
 
-def _set_checked(kind, wanted, send, dwarf_id, session):
+def _set_checked(kind, wanted, send, dwarf_id, session, camera="tele"):
     """Sends an exposure / gain setting and checks the Dwarf's answer (user-
     reported Oct 2026: it answered -1 - refused - and verify_action() took
     any answer for a success). Refused: asked again once; still refused,
@@ -1057,16 +1072,16 @@ def _set_checked(kind, wanted, send, dwarf_id, session):
     result = send()
     if result is False or result is True or result == 0:
         return result
-    log.warning(f"Setting the {kind} to {wanted}: the Dwarf answered {result} (refused) - asked again")
+    log.warning(f"Setting the {camera} {kind} to {wanted}: the Dwarf answered {result} (refused) - asked again")
     time.sleep(2)
     result = send()
     if result is False or result is True or result == 0:
         return result
-    current = _camera_value(kind, dwarf_id, session)
+    current = _camera_value(kind, dwarf_id, session, camera)
     if _same_value(kind, current, wanted):
-        log.notice(f"The Dwarf refused the {kind} ({result}) but already has {current}: going on")
+        log.notice(f"The Dwarf refused the {camera} {kind} ({result}) but already has {current}: going on")
         return 0
-    log.error(f"The Dwarf refused the {kind} {wanted} ({result}); it has {current if current is not None else 'an unknown value'}"
+    log.error(f"The Dwarf refused the {camera} {kind} {wanted} ({result}); it has {current if current is not None else 'an unknown value'}"
               + (" - its exposure stays automatic: restart the Dwarf (the official app can't set it either then)"
                  if current == "Auto" else ""))
     return False

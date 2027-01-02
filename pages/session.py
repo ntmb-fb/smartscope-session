@@ -84,6 +84,11 @@ def _safe_notify(message: str, type: str = "info") -> None:  # noqa: A002 (keeps
         pass
 
 
+def _connection_of(session) -> tuple:
+    """Changes each time the Dwarf is connected, reconnected or dropped."""
+    return session.is_connected, session.client_instance if session.is_connected else None
+
+
 def _connection_color(connected: bool) -> str:
     return "positive" if connected else "negative"
 
@@ -108,12 +113,12 @@ def _metric_card(label: str, value, unit: str, *, is_low: bool = False) -> None:
     battery/free-storage specifically - "je n'ai pas vu qu'il ne
     restait que 1 Go" was reported from the dashboard card, but this
     page had the exact same gap, its own separate implementation."""
-    with ui.card().classes("flex-1 items-center"):
+    with ui.card().classes("flex-1 min-w-0 items-center text-center gap-1 px-1 py-2 sm:p-4"):
         ui.label(label).classes(
-            "text-xs text-red-6 font-medium" if is_low else "text-xs text-grey-6"
+            "text-xs max-sm:text-[11px] leading-tight " + ("text-red-6 font-medium" if is_low else "text-grey-6")
         )
         ui.label(f"{value if value is not None else '\u2013'}{unit}").classes(
-            "text-lg font-medium text-red-6 animate-pulse" if is_low else "text-lg font-medium"
+            "text-base sm:text-lg font-medium text-red-6 animate-pulse" if is_low else "text-base sm:text-lg font-medium"
         )
 
 
@@ -506,7 +511,12 @@ async def _handle_sync_pending(session, dwarf_uid: str, refresh_view: Callable[[
     refresh_view()
 
 
-async def _handle_connect(session, dwarf_uid: str, refresh_view: Callable[[], None]) -> None:
+async def _handle_connect(
+    session, dwarf_uid: str, refresh_view: Callable[[], None], *, drop_first: bool = False
+) -> None:
+    """drop_first: the Reconnect button (connection lost). The session still
+    holds its dead connection, a plain connect would reuse it and time out:
+    it is closed first."""
     if device_lock.held_elsewhere(dwarf_uid):
         _safe_notify(t("device_used_elsewhere"), type="warning")
         return
@@ -521,8 +531,15 @@ async def _handle_connect(session, dwarf_uid: str, refresh_view: Callable[[], No
     # has timeout=0 by design (never auto-dismisses) - it's meant to be
     # updated/closed programmatically, which plain ui.notify() calls
     # can't do (each call opens a separate, independent toast).
-    notification = _safe_ongoing_notification(t("connecting_in_progress"))
+    notification = _safe_ongoing_notification(
+        t("reconnecting_in_progress" if drop_first else "connecting_in_progress")
+    )
     try:
+        if drop_first:
+            old_thread = getattr(session, "event_loop_thread", None)
+            await run.io_bound(perform_disconnect, session=session)
+            if old_thread is not None:
+                unregister_thread_device_label(old_thread.ident)
         success = await connection_health.connect_and_enter_astro_mode(session)
     finally:
         _busy_uids.discard(dwarf_uid)
@@ -658,7 +675,11 @@ def build_session_page() -> None:
         with ui.column().classes(
             "w-full max-w-md md:max-w-lg lg:max-w-xl xl:max-w-2xl 2xl:max-w-[900px] mx-auto gap-3 p-4"
         ):
-            with ui.row().classes("items-center justify-between w-full"):
+            # One line on a phone too: the icon buttons give up their margins
+            with ui.row().classes(
+                "items-center justify-between w-full flex-nowrap max-sm:gap-0 max-sm:[&>.q-btn--round]:min-w-0"
+                " max-sm:[&>.q-btn--round]:px-1 max-sm:[&>.q-btn--rectangle]:px-1"
+            ):
                 ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to("/")).props(
                     "flat round"
                 )
@@ -854,7 +875,7 @@ def build_session_page() -> None:
                     # "was busy running a manual/scheduled program, just
                     # freed up" cases; the latter has no reconnect event to
                     # hook, hence checking state here rather than only at
-                    # connect time in _handle_connect/_handle_reconnect. ---
+                    # connect time in _handle_connect. ---
                     pending_sched = pending_schedules.get_pending(dwarf_uid)
                     if pending_sched:
                         # BUG FIX (Sep 2026, user-reported: "il va falloir
@@ -910,8 +931,8 @@ def build_session_page() -> None:
                             ui.button(
                                 t("reconnect"),
                                 icon="refresh",
-                                on_click=lambda: _handle_reconnect(
-                                    session, dwarf_uid, refresh_view_and_camera_settings
+                                on_click=lambda: _handle_connect(
+                                    session, dwarf_uid, refresh_view_and_camera_settings, drop_first=True
                                 ),
                             ).props("color=negative")
                         elif session.is_connected:
@@ -941,7 +962,9 @@ def build_session_page() -> None:
 
                     # --- Hardware status --------------------------------------
                     if session.is_connected:
-                        with ui.row().classes("w-full gap-2"):
+                        # The four on one line, on a phone too (user-requested
+                        # Jan 2027): the rest of the page is higher on the screen
+                        with ui.row().classes("w-full gap-2 flex-nowrap items-stretch"):
                             battery = full_status.get("BatteryLevelDwarf")
                             _metric_card(
                                 t("battery"), battery, "%",
@@ -952,7 +975,6 @@ def build_session_page() -> None:
                                 full_status.get("TemperatureLevelDwarf"),
                                 "\u00b0C",
                             )
-                        with ui.row().classes("w-full gap-2"):
                             available = full_status.get("availableSizeDwarf")
                             total = full_status.get("totalSizeDwarf")
                             _metric_card(
@@ -1002,12 +1024,16 @@ def build_session_page() -> None:
             # tick like session_view.
             camera_settings_container = ui.column().classes("w-full")
 
+            # The connection these settings were built for, see poll()
+            settings_link = [None]
+
             def refresh_camera_settings() -> None:
                 camera_settings_container.clear()
                 try:
                     current_session = get_manager().get(dwarf_uid)
                 except KeyError:
                     return
+                settings_link[0] = _connection_of(current_session)
                 if current_session.is_connected:
                     with camera_settings_container:
                         build_camera_settings(current_session)
@@ -1237,6 +1263,12 @@ def build_session_page() -> None:
                     return
                 session_view.refresh()
                 raw_button.set_visibility(raw_shots.capture_ready(session))
+
+                # Connected or dropped otherwise than with this page's own
+                # buttons (auto-reconnect, dashboard, another tab): the
+                # settings followed only a reload of the page
+                if settings_link[0] != _connection_of(session):
+                    refresh_camera_settings()
 
                 # Hide Camera Settings while a program is actively
                 # running (user-requested, Sep 2026): it's not relevant
