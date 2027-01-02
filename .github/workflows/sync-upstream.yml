@@ -21,6 +21,7 @@ jobs:
         with:
           ref: smartscope
           fetch-depth: 0
+          persist-credentials: false   # the push below brings its own token
 
       - name: Merge upstream
         id: merge
@@ -53,12 +54,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}   # in a fork, gh would otherwise target upstream
+          # GitHub refuses a push that changes .github/workflows from the job's
+          # own token. SYNC_TOKEN: fine-grained token for this repository only,
+          # Contents + Workflows read/write. Only this step sees it.
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |
           branch="${{ steps.merge.outputs.branch }}"
           gh pr list --head "$branch" --json number --jq '.[0].number' | grep -q . && exit 0
           # The branch is this workflow's own and is rebuilt on every run: a copy
           # left by an earlier failed run would otherwise reject the push.
-          git push --force origin "$branch"
+          if ! git push --force "https://x-access-token:${SYNC_TOKEN:-$GH_TOKEN}@github.com/$GH_REPO" "$branch"; then
+            if [ -n "$SYNC_TOKEN" ]; then
+              echo "::error::Push refused: the SYNC_TOKEN secret may have expired, or lacks Contents/Workflows write."
+            else
+              echo "::error::Push refused: if upstream changed a workflow file, add the SYNC_TOKEN secret (Contents + Workflows write)."
+            fi
+            exit 1
+          fi
           gh pr create --base smartscope --head "$branch" \
             --title "Sync upstream (${{ steps.merge.outputs.count }} commits)" \
             --body "Automatic merge of stevejcl/astro_dwarf_session@NiceGui_V3_multi. Tests passed."
