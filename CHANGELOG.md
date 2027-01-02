@@ -1,5 +1,53 @@
 # Changelog
 
+## [3.2.12.2] - Unreleased
+
+  ### Add
+    Dwarf page: the camera settings are two blocks, Tele and Wide, each folding on its own (folded at first, then the choice is kept per browser). Auto and the reload button are in the title line of each block.
+    Camera settings: each camera has its own number of frames, which used to be one number for both.
+    On a phone, the buttons of the home page hold on one line, and so do those at the top of the Dwarf page, and the battery, temperature and storage of the Dwarf page.
+
+## [3.2.12.1] - Unreleased
+
+  ### Add
+    Camera settings: automatic exposure, for the live image. An "Auto" button is under the settings of each camera, and "Auto" is in the list of exposures; the button again, or choosing an exposure, goes back to manual.
+    Camera settings: with Auto, the gain the Dwarf takes is shown and can't be edited. When Auto ends, the gain used before comes back, instead of one of the photo mode (6 by day).
+    Log: a warning, once per connection, when the exposures the Dwarf announces differ from the table of dwarf_python_api (new maximum, other indexes) - after a change of firmware for instance. Exposures are sent by index, so this table has then to be updated.
+    Programs: an exposure or a gain the Dwarf refuses for the Wide camera stops the program, with the reason in the log, as for the Tele. The capture went on with the values already on the Dwarf.
+    Camera settings: "Auto parameters for captures", a separate switch shown when the Dwarf has it: the Dwarf then takes its own exposure and gain. A program turns it off before setting its exposure and gain, which the Dwarf would otherwise replace at the start of the capture.
+
+  ### BugFix
+    Camera settings: the gain of the Wide camera of a Dwarf 3 goes down to 0, in the program editor too (the minimum was 40, the one of the Tele). The range the Dwarf itself gives is used when it gives one.
+    Camera settings: the gain is sent once typed (Enter, or leaving the field), and brought to the nearest the Dwarf accepts. It was sent at each keystroke: 4 while replacing 40.
+    Camera settings: the current exposure, gain, IR filter and number of frames are read from the Dwarf when the section opens, and by its reload button. The fields stayed empty until a value was changed, and the button did nothing.
+    Camera settings: they appear on the open page of a Dwarf as soon as it is connected, also by the automatic reconnection, the home page or another tab (a reload of the page was needed), and go away when the connection is lost.
+    Camera settings: a change refused by the Dwarf, or while another command is being sent, no longer stays in the field: the value really on the Dwarf comes back, and the message says why.
+    Camera settings: a change waits up to 6 s for the command being sent, instead of being refused at once (the connection check, sent soon after the page opens).
+
+## [3.2.12] - 2026-12-30
+
+  ### Add
+    Exposure check of a short test session
+    The explorer's large view and the View / Check dialog have a "Check the exposure" button (single captures): five raw FITS spread over the session are read from the Dwarf, a click on the star in the first one gives its peak against the level where it saturates (3300 ADU on the green channel, 12-bit data), its signal / noise, and the longest of this Dwarf's exposures at that gain that keeps the peak under 80 %. Above that level but not clipped (4095), the exposure given is approximate. A clipped star says so: test again with a shorter exposure or a lower gain. A reminder for variable stars: the exposure holds for the star's brightness during the test.
+    Same measure as the "Check exposure" button of Dwarfium Scope Archive's Siril script, without Siril, plate solve nor comparison stars; nothing is written on the PC.
+
+    Pair a new Dwarf from the phone
+    When the PC is too far from the Dwarf for its Bluetooth, or has none: on the pairing page, "Pair from the phone" shows a QR code to the phone's Bluetooth page (/wake-dwarf), which has a new card "Add a new Dwarf". It sends the Site's Wi-Fi to the Dwarf, then the app saves it with its name, model and IP. New route /api/pair-dwarf, accepted from this app's own page only.
+
+  ### Change
+    Wake up from the phone: after "Back to the home Wi-Fi", the app reconnects to the Dwarf by itself and saves its new IP if it changed; the phone shows the result. The page also has a link to the Dwarf's page in the app, and its messages are now right under the button tapped (they were at the end of the page). When the browser is not allowed to use Bluetooth, or it is off, the page says so instead of "No Dwarf chosen". New route /api/reconnect-dwarf, accepted from this app's own page only.
+
+    Wake up from the phone: the QR code and the link are in HTTPS when "HTTPS for phones" is on (no chrome://flags needed then), and the page opened in http offers its HTTPS address. The "HTTPS for phones" card is also on the pairing page, to turn it on before the first Dwarf is added.
+
+  ### BugFix
+    /wake-dwarf, which holds the Wi-Fi passwords, can no longer be read by a script of another web site.
+
+    A "%" in the Wi-Fi or Bluetooth password (or the Wi-Fi name) is accepted: adding the Dwarf, or saving its settings, failed. Needs the updated dwarf_python_api: update the library with requirements-local.txt.
+
+    On a phone in portrait, the exposure could not be seen in the camera settings and in the program editor: the fields now go to the next line when the screen is too narrow.
+
+    Dwarf page: after a lost connection, the "Reconnect" button did nothing. It closes the dead connection and connects again.
+
 ## [3.2.11] - 2026-12-14
 
   ### Add
